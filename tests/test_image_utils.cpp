@@ -286,3 +286,215 @@ TEST(LetterBoxTest, HandlesGrayscaleImages) {
     EXPECT_EQ(dst.at<uchar>(50, 50), 200);
 }
 
+TEST(CropImageTest, ExtractsExpectedSubregion) {
+    // 4x4 grayscale matrix with values 0..15
+    cv::Mat src(4, 4, CV_8UC1);
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            src.at<uchar>(r, c) = static_cast<uchar>(r * 4 + c);
+        }
+    }
+
+    // Crop rows [1, 3) and cols [2, 4) -> 2x2 matrix
+    // row 1: cols 2, 3 -> 6, 7
+    // row 2: cols 2, 3 -> 10, 11
+    cv::Mat cropped = crop_image(src, 1, 3, 2, 4);
+
+    ASSERT_EQ(cropped.rows, 2);
+    ASSERT_EQ(cropped.cols, 2);
+    EXPECT_EQ(cropped.at<uchar>(0, 0), 6);
+    EXPECT_EQ(cropped.at<uchar>(0, 1), 7);
+    EXPECT_EQ(cropped.at<uchar>(1, 0), 10);
+    EXPECT_EQ(cropped.at<uchar>(1, 1), 11);
+}
+
+TEST(CropImageTest, ReturnsIndependentCopy) {
+    cv::Mat src(4, 4, CV_8UC1, cv::Scalar(100));
+    cv::Mat cropped = crop_image(src, 0, 2, 0, 2);
+
+    // Modifying cropped image must not alter src
+    cropped.at<uchar>(0, 0) = 255;
+    EXPECT_EQ(src.at<uchar>(0, 0), 100);
+}
+
+TEST(CropImageTest, ThrowsInvalidOrOutOfBoundsIndices) {
+    cv::Mat src(10, 10, CV_8UC1);
+
+    EXPECT_THROW(crop_image(cv::Mat(), 0, 5, 0, 5), std::invalid_argument);
+    EXPECT_THROW(crop_image(src, -1, 5, 0, 5), std::out_of_range);
+    EXPECT_THROW(crop_image(src, 0, 11, 0, 5), std::out_of_range);
+    EXPECT_THROW(crop_image(src, 5, 5, 0, 5), std::out_of_range); // empty range
+    EXPECT_THROW(crop_image(src, 0, 5, 6, 4), std::out_of_range); // start > end
+
+}
+
+TEST(CropImageTest, RectOverloadExtractsExpectedSubregion) {
+    cv::Mat src(4, 4, CV_8UC1);
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            src.at<uchar>(r, c) = static_cast<uchar>(r * 4 + c);
+        }
+    }
+
+    // Rect(x=2, y=1, with=2, height=2) -> rows [1,3), cols [2,4)
+    cv::Rect roi(2, 1, 2, 2);
+    cv::Mat cropped = crop_image(src, roi);
+
+    ASSERT_EQ(cropped.size(), cv::Size(2, 2));
+    EXPECT_EQ(cropped.at<uchar>(0, 0), 6);
+    EXPECT_EQ(cropped.at<uchar>(0, 1), 7);
+    EXPECT_EQ(cropped.at<uchar>(1, 0), 10);
+    EXPECT_EQ(cropped.at<uchar>(1, 1), 11);
+}
+
+TEST(CropImageTest, RectOverloadThrowsOnInvalidRect) {
+    cv::Mat src(10, 10, CV_8UC1);
+
+    EXPECT_THROW(crop_image(src, -1, 5, 0, 5), std::out_of_range);
+    EXPECT_THROW(crop_image(src, 6, 0, 5, 5), std::out_of_range); // x + width > 10
+    EXPECT_THROW(crop_image(src, 0, 0, 0, 5), std::out_of_range); // zero width
+}
+
+TEST(CropImageTest, ExtractsCenteredRegion) {
+    // 4x4 matrix: center 2x2 is rows [1,3), cols [1,3) -> values 5, 6, 9, 10
+    cv::Mat src(4, 4, CV_8UC1);
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            src.at<uchar>(r, c) = static_cast<uchar>(r * 4 + c);
+        }
+    }
+
+    cv::Mat cropped = center_crop(src, cv::Size(2, 2));
+
+    ASSERT_EQ(cropped.size(), cv::Size(2, 2));
+    EXPECT_EQ(cropped.at<uchar>(0, 0), 5);
+    EXPECT_EQ(cropped.at<uchar>(0, 1), 6);
+    EXPECT_EQ(cropped.at<uchar>(1, 0), 9);
+    EXPECT_EQ(cropped.at<uchar>(1, 1), 10);
+}
+
+TEST(CropImageTest, ThrowsWhenCropExceedsImageSize) {
+    cv::Mat src(10, 10, CV_8UC1);
+
+    EXPECT_THROW(center_crop(cv::Mat(), cv::Size(5, 5)), std::invalid_argument);
+    EXPECT_THROW(center_crop(src, cv::Size(12, 5)), std::out_of_range);
+    EXPECT_THROW(center_crop(src, cv::Size(5, 12)), std::out_of_range);
+    EXPECT_THROW(center_crop(src, cv::Size(0, 5)), std::out_of_range);
+}
+
+TEST(DivideImageToPatchesTest, DividesImageIntoExpectedGridInRowMajorOrder) {
+    // 4x6 image divided into m=2 rows, n=3 cols -> 6 patches of size 2x2
+    cv::Mat src(4, 6, CV_8UC1);
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 6; ++c) {
+            src.at<uchar>(r, c) = static_cast<uchar>(r * 6 + c);
+        }
+    }
+
+    std::vector<cv::Mat> patches = divide_image_to_patches(src, 2, 3);
+
+    ASSERT_EQ(patches.size(), 6);
+    for (const auto& patch: patches) {
+        EXPECT_EQ(patch.rows, 2);
+        EXPECT_EQ(patch.cols, 2);
+    }
+
+    // Patch 0 (top-left): rows [0,2), cols [0,2) -> top-left pixel is 0
+    EXPECT_EQ(patches[0].at<uchar>(0, 0), 0);
+    // Patch 1 (top-middle): rows [0,2), cols [2,4) -> top-left pixel is 2
+    EXPECT_EQ(patches[1].at<uchar>(0, 0), 2);
+    // Patch 3 (bottom-left): rows [2,4), cols [0,2) -> top-left pixel is 12
+    EXPECT_EQ(patches[3].at<uchar>(0, 0), 12);
+    // Patch 5 (bottom-right): rows [2,4), cols [4,6) -> bottom-right pixel is 23
+    EXPECT_EQ(patches[5].at<uchar>(1, 1), 23);
+}
+
+TEST(DivideImageToPatchesTest, PatchesAreIndependentCopies) {
+    cv::Mat src(4, 4, CV_8UC1, cv::Scalar(50));
+    auto patches = divide_image_to_patches(src, 2, 2);
+
+    patches[0].at<uchar>(0, 0) = 255;
+    EXPECT_EQ(src.at<uchar>(0, 0), 50);
+}
+
+TEST(DivideImageToPatchesTest, ThrowsOnInvalidInputsOrNonDivisibleDimensions) {
+    cv::Mat src(10, 12, CV_8UC1);
+
+    EXPECT_THROW(divide_image_to_patches(cv::Mat(), 2, 2), std::invalid_argument);
+    EXPECT_THROW(divide_image_to_patches(src, 0, 2), std::invalid_argument);
+    EXPECT_THROW(divide_image_to_patches(src, 2, -1), std::invalid_argument);
+    EXPECT_THROW(divide_image_to_patches(src, 3, 2), std::invalid_argument);
+    EXPECT_THROW(divide_image_to_patches(src, 2, 5), std::invalid_argument);
+}
+
+TEST(ClipRoiTest, KeepsInteriorRoiUnchanged) {
+    cv::Size img_size(100, 100);
+    cv::Rect roi(10, 20, 30, 40);
+
+    cv::Rect clipped = clip_roi(roi, img_size);
+    EXPECT_EQ(clipped, roi);
+}
+
+TEST(ClipRoiTest, ClipsNegativeTopLeftCoordinates) {
+    cv::Size img_size(100, 100);
+    // Starts at (-10, -20) with size 50x60 -> clipped to (0, 0) with size 40x40
+    cv::Rect roi(-10, -20, 50, 60);
+
+    cv::Rect clipped = clip_roi(roi, img_size);
+    EXPECT_EQ(clipped, cv::Rect(0, 0, 40, 40));
+}
+
+TEST(ClipRoiTest, ClipsBottomRightOverflow) {
+    cv::Size img_size(100, 80);
+    // Starts at (70, 50) with size 50x50 -> clipped to (70, 50) with size 30x30
+    cv::Rect roi(70, 50, 50, 50);
+
+    cv::Rect clipped = clip_roi(roi, img_size);
+    EXPECT_EQ(clipped, cv::Rect(70, 50, 30, 30));
+}
+
+TEST(ClipRoiTest, ReturnsEmptyRectWhenCompletelyOutside) {
+    cv::Size img_size(100, 100);
+
+    EXPECT_TRUE(clip_roi(cv::Rect(120, 120, 30, 30), img_size).empty());
+    EXPECT_TRUE(clip_roi(cv::Rect(-50, -50, 20, 20), img_size).empty());
+}
+
+TEST(ClipRoiTest, MatOverflowAndInvalidIntputs) {
+    cv::Mat img(80, 100, CV_8UC3);
+    EXPECT_EQ(clip_roi(cv::Rect(80, 60, 40, 40), img), cv::Rect(80, 60, 20, 20));
+
+    EXPECT_THROW(clip_roi(cv::Rect(0, 0, 10, 10), cv::Mat()), std::invalid_argument);
+    EXPECT_THROW(clip_roi(cv::Rect(0, 0, 10, 10), cv::Size(0, 100)), std::invalid_argument);
+}
+
+TEST(SafeCropTest, CropsPartiallyOverhandingRoi) {
+    // 4x4 matrix with values 0..15
+    cv::Mat src(4, 4, CV_8UC1);
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            src.at<uchar>(r, c) = static_cast<uchar>(r * 4 + c);
+        }
+    }
+
+    // ROI starts at (-1, -1) with size 3x3 -> clips to Rect(0, 0, 2, 2) -> values 0, 1, 4, 5
+    cv::Mat cropped = safe_crop(src, cv::Rect(-1, -1, 3, 3));
+
+    ASSERT_EQ(cropped.size(), cv::Size(2, 2));
+    EXPECT_EQ(cropped.at<uchar>(0, 0), 0);
+    EXPECT_EQ(cropped.at<uchar>(0, 1), 1);
+    EXPECT_EQ(cropped.at<uchar>(1, 0), 4);
+    EXPECT_EQ(cropped.at<uchar>(1, 1), 5);
+}
+
+TEST(SafeCropTest, ReturnsEmptyWhenRoiIsCompletelyOutside) {
+    cv::Mat src(10, 10, CV_8UC3, cv::Scalar(100, 150, 200));
+
+    EXPECT_TRUE(safe_crop(src, cv::Rect(20, 20, 5, 5)).empty());
+    EXPECT_TRUE(safe_crop(src, cv::Rect(-10, -10, 5, 5)).empty());
+    EXPECT_TRUE(safe_crop(src, cv::Rect(2, 2, 0, 5)).empty());
+}
+
+TEST(SafeCropTest, ThrowsWhenSourceImageEmpty) {
+    EXPECT_THROW(safe_crop(cv::Mat(), cv::Rect(0, 0, 5, 5)), std::invalid_argument);
+}

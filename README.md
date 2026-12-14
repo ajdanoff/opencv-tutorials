@@ -1,6 +1,6 @@
-[![C++ CMake CI](github.com/ajdanoff)](https://github.com/ajdanoff)
-
 # OpenCV C++ Tutorials & Image Utilities
+
+[![C++ CMake CI](https://github.com)](https://github.com)
 
 A modular C++17 OpenCV learning project structured with CMake and tested with GoogleTest.
 
@@ -23,6 +23,11 @@ A modular C++17 OpenCV learning project structured with CMake and tested with Go
 - **`resize_image`**: Resizes images via explicit target dimensions or scale factors.
 - **`resize_to_fit`**: Scales images to fit within maximum bounds while preserving aspect ratio.
 - **`letterbox`**: Scales and center-pads images to a fixed target resolution, returning both the padded `cv::Mat` and transformation metadata (`scale`, `pad_left`, `pad_top`).
+- **`crop_image`**: Extracts independent image subregions using either half-open `[start, end)` row/column slices or a `cv::Rect` ROI.
+- **`center_crop`**: Extracts a centered subregion of a specified `cv::Size`.
+- **`divide_image_to_patches`**: Splits an image evenly into an `m × n` grid of independent `cv::Mat` patches in row-major order.
+- **`clip_roi`**: Clamps a `cv::Rect` ROI to valid image boundaries, returning an empty `cv::Rect` if completely outside.
+- **`safe_crop`**: Safely clips and crops a `cv::Rect` ROI without throwing out-of-bounds exceptions, returning an empty `cv::Mat` if there is no overlap.
 
 ## Prerequisites (Ubuntu / Debian)
 

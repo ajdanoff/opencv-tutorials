@@ -24,3 +24,14 @@ LetterBoxResult letterbox(
     cv::InputArray image,
     cv::Size target_size,
     const cv::Scalar& pad_color = cv::Scalar(114, 114, 114));
+cv::Mat crop_image(
+    const cv::Mat& image,
+    int start_row,
+    int end_row,
+    int start_col, int end_col);
+cv::Rect clip_roi(const cv::Rect& roi, cv::Size image_size);
+cv::Rect clip_roi(const cv::Rect& roi, const cv::Mat& image);
+cv::Mat crop_image(const cv::Mat& image, const cv::Rect& roi);
+cv::Mat center_crop(const cv::Mat& image, cv::Size crop_size);
+std::vector<cv::Mat> divide_image_to_patches(const cv::Mat& image, int m, int n);
+cv::Mat safe_crop(const cv::Mat& image, const cv::Rect& roi);

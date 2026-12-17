@@ -1,6 +1,7 @@
 #include "image_utils.hpp"
 #include <algorithm>
 #include <stdexcept>
+#include <cmath>
 
 using namespace std;
 using namespace cv;
@@ -210,3 +211,240 @@ cv::Mat safe_crop(const cv::Mat& image, const cv::Rect& roi) {
 
     return crop_image(image, clipped);
 }
+
+cv::Mat rot_tr_image(
+    const cv::Mat& image,
+    double angle,
+    double scale,
+    float tx,
+    float ty,
+    int interpolaton,
+    const cv::Scalar& border_value) {
+        if (image.empty()) {
+            throw std::invalid_argument("Cannot transform an empty image.");
+        }
+        if (scale <= 0.0) {
+            throw std::invalid_argument("Scale factor must be positive.");
+        }
+
+        // Rotate and scale around the center of the image (positive angle = counter-clockwise)
+        cv::Point2f center (
+            static_cast<float>(image.cols) / 2.0f,
+            static_cast<float>(image.rows) / 2.0f);
+        
+        cv::Mat affine_mat = cv::getRotationMatrix2D(center, angle, scale);
+
+        // Add translation offsets (tx, ty)
+        affine_mat.at<double>(0, 2) += static_cast<double>(tx);
+        affine_mat.at<double>(1, 2) += static_cast<double>(ty);
+
+        cv::Mat dst;
+        cv::warpAffine(
+            image,
+            dst,
+            affine_mat,
+            image.size(),
+            interpolaton,
+            cv::BORDER_CONSTANT,
+            border_value);
+        return dst;
+}
+
+cv::Mat rotate_bound(
+    const cv::Mat& image,
+    double angle,
+    double scale,
+    int interpolaton,
+    const cv::Scalar& border_value) {
+        if (image.empty()) {
+            throw std::invalid_argument("Cannot transform an empty image.");
+        }
+        if (scale <= 0.0) {
+            throw std::invalid_argument("Scale factor must be positive.");
+        }
+
+        // Rotate and scale around the center of the image (positive angle = counter-clockwise)
+        cv::Point2f center (
+            static_cast<float>(image.cols) / 2.0f,
+            static_cast<float>(image.rows) / 2.0f);
+        
+        cv::Mat affine_mat = cv::getRotationMatrix2D(center, angle, scale);
+
+        // Extract |scale * cos(theta)| and |scale * sin(theta)| directly from the matrix
+        double abs_cos = std::abs(affine_mat.at<double>(0, 0));
+        double abs_sin = std::abs(affine_mat.at<double>(0, 1));
+
+        // Compute expanded bounding box dimensions
+        int bound_w = static_cast<int>(std::round(image.rows * abs_sin + image.cols * abs_cos));
+        int bound_h = static_cast<int>(std::round(image.rows * abs_cos + image.cols * abs_sin));
+
+        // Re-center the rotated image inside the new bounding box
+        affine_mat.at<double>(0, 2) += (bound_w / 2.0) - center.x;
+        affine_mat.at<double>(1, 2) += (bound_h / 2.0) - center.y;
+
+        cv::Mat dst;
+        cv::warpAffine(
+            image,
+            dst,
+            affine_mat,
+            cv::Size(bound_w, bound_h),
+            interpolaton,
+            cv::BORDER_CONSTANT,
+            border_value);
+        return dst;
+}
+
+cv::Mat draw_line(
+    const cv::Mat& image,
+    cv::Point point_a,
+    cv::Point point_b, 
+    cv::Scalar color,
+    int thickness,
+    int line_type){
+        if(image.empty()) {
+            throw std::invalid_argument("Cannot draw line on an empty image.");
+        }
+        if (thickness <= 0) {
+            throw std::invalid_argument("Line thickness must be positive.");
+        }
+
+        cv::Mat canvas = image.clone();
+        cv::line(canvas, point_a, point_b, color, thickness, line_type);
+        return canvas;
+}
+
+cv::Mat draw_circle(
+    const cv::Mat& image,
+    cv::Point center,
+    int radius, 
+    cv::Scalar color,
+    int thickness,
+    int line_type){
+        if(image.empty()) {
+            throw std::invalid_argument("Cannot draw circle on an empty image.");
+        }
+        if (radius < 0) {
+            throw std::invalid_argument("Circle radius cannot be negative.");
+        }
+
+        cv::Mat canvas = image.clone();
+        // Note: thickness < 0 (e.g., cv::FILLED = -1) draws a filled circle
+        cv::circle(canvas, center, radius, color, thickness, line_type);
+        return canvas;
+}
+
+cv::Mat draw_rect(
+    const cv::Mat& image,
+    cv::Point start_point,
+    cv::Point end_point,
+    cv::Scalar color,
+    int thickness,
+    int line_type) {
+        if (image.empty()) {
+            throw std::invalid_argument("Cannot draw rectange on an empty image.");
+        }
+        
+        cv::Mat canvas = image.clone();
+        // Note: thickness < 0 (e.g., cv::FILLED = -1) draws a filled rectangle
+        cv::rectangle(canvas, start_point, end_point, color, thickness, line_type);
+        return canvas;
+}
+
+cv::Mat draw_ellipse(
+    const cv::Mat& image,
+    cv::Point ellipse_center,
+    cv::Point axis1,
+    cv::Point axis2,
+    int angle,
+    int start_angle,
+    int end_angle,
+    cv::Scalar color,
+    int thickness,
+    int line_type) {
+        if (image.empty()) {
+            throw std::invalid_argument("Cannot draw ellipse on an empty image.");
+        }
+
+        int major_len = static_cast<int>(std::round(cv::norm(axis1 - ellipse_center)));
+        int minor_len = static_cast<int>(std::round(cv::norm(axis2 - ellipse_center)));
+
+        cv::Mat canvas = image.clone();
+        cv::ellipse(
+            canvas,
+            ellipse_center,
+            cv::Size(major_len, minor_len),
+            static_cast<double>(angle),
+            static_cast<double>(start_angle),
+            static_cast<double>(end_angle),
+            color,
+            thickness,
+            line_type);
+        return canvas;
+}
+
+cv::Mat draw_text(
+    const cv::Mat& image,
+    const std::string& text,
+    cv::Point org,
+    cv::Scalar text_color,
+    double font_scale,
+    int thickness,
+    int font_face,
+    const cv::Scalar& bg_color,
+    int line_type) {
+        if (image.empty()) {
+            throw std::invalid_argument("Cannot draw text on an empty image.");
+        }
+        if (font_scale <= 0.0 || thickness <= 0) {
+            throw std::invalid_argument("font_scale and thickness must be positive.");
+        }
+
+        cv::Mat canvas = image.clone();
+        if (text.empty()) {
+            return canvas;
+        }
+
+        // Draw optional background label box if bg_color is specified (bg_color[0] >= 0)
+        if (bg_color[0] >= 0) {
+            int baseline = 0;
+            cv::Size text_size = cv::getTextSize(text, font_face, font_scale, thickness, & baseline);
+            int pad = 4;
+
+            cv::Point top_left(org.x - pad, org.y - text_size.height - pad);
+            cv::Point bottom_right(org.x + text_size.width + pad, org.y + baseline + pad);
+
+            cv::rectangle(canvas, top_left, bottom_right, bg_color, cv::FILLED, line_type);
+        }
+
+        cv::putText(canvas, text, org, font_face, font_scale, text_color, thickness, line_type);
+        return canvas;
+}
+
+cv::Mat draw_polylines(
+    const cv::Mat& image,
+    const std::vector<std::vector<cv::Point>>& polygons,
+    bool is_closed,
+    cv::Scalar color,
+    int thickness,
+    int line_type) {
+        if (image.empty()) {
+            throw std::invalid_argument("Cannot draw polylines on an empty image.");
+        }
+        if (thickness == 0) {
+            throw std::invalid_argument("Thickness cannot be zero.");
+        }
+
+        cv::Mat canvas = image.clone();
+        if (polygons.empty()) {
+            return canvas;
+        }
+
+        if (thickness < 0) {
+            cv::fillPoly(canvas, polygons, color, line_type);
+        } else {
+            cv::polylines(canvas, polygons, is_closed, color, thickness, line_type);
+        }
+
+        return canvas;
+}
+

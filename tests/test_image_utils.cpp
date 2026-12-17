@@ -498,3 +498,203 @@ TEST(SafeCropTest, ReturnsEmptyWhenRoiIsCompletelyOutside) {
 TEST(SafeCropTest, ThrowsWhenSourceImageEmpty) {
     EXPECT_THROW(safe_crop(cv::Mat(), cv::Rect(0, 0, 5, 5)), std::invalid_argument);
 }
+
+TEST(RotTrImageTest, PureTranslationShiftsPixelsAccurately) {
+    // 5x5 black image with a single white pixel at (row=1, col=1) -> (x=1, y=1)
+    cv::Mat src = cv::Mat::zeros(5, 5, CV_8UC1);
+    src.at<uchar>(1, 1) = 255;
+
+    // Shift right by tx=2, down by ty=1 (no rotation, scale=1.0)
+    cv::Mat dst = rot_tr_image(src, 0.0, 1.0, 2.0f, 1.0f, cv::INTER_NEAREST);
+
+    ASSERT_EQ(dst.size(), src.size());
+    EXPECT_EQ(dst.at<uchar>(1, 1), 0); // Original position is now black
+    EXPECT_EQ(dst.at<uchar>(2, 3), 255); // Moved to (row=1+1=2, col=1+2=3)
+}
+
+TEST(RotTrImageTest, RotatesCounterClockwiseBy90Degrees) {
+    // 4x4 image with a white pixel at top-right (row=0, col=3) -> (x=3, y=0)
+    // Around center (2.0, 2.0), 90 deg CCW moves (3, 0) -> (0, 1) -> (row=1, col=0)
+    cv::Mat src = cv::Mat::zeros(4, 4, CV_8UC1);
+    src.at<uchar>(0, 3) = 255;
+
+    cv::Mat dst = rot_tr_image(src, 90.0, 1.0, 0.0f, 0.0f, cv::INTER_NEAREST);
+
+    ASSERT_EQ(dst.size(), src.size());
+    EXPECT_EQ(dst.at<uchar>(1, 0), 255);
+}
+
+TEST(RotTrImageTest, IdentityTransformPreservesImage) {
+    cv::Mat src(6, 8, CV_8UC3, cv::Scalar(40, 80, 120));
+    cv::Mat dst = rot_tr_image(src, 0.0, 1.0, 0.0f, 0.0f, cv::INTER_NEAREST);
+
+    ASSERT_EQ(dst.size(), src.size());
+    ASSERT_EQ(dst.type(), src.type());
+
+    cv::Mat diff;
+    cv::absdiff(src, dst, diff);
+    EXPECT_EQ(cv::countNonZero(diff.reshape(1)), 0);
+}
+
+TEST(RotTrImageTest, ThrowsOnInvalidInputs) {
+    cv::Mat src(10, 10, CV_8UC1);
+
+    EXPECT_THROW(rot_tr_image(cv::Mat(), 45.0, 1.0, 0.0f, 0.0f), std::invalid_argument);
+    EXPECT_THROW(rot_tr_image(src, 45.0, 0.0, 0.0f, 0.0f), std::invalid_argument);
+    EXPECT_THROW(rot_tr_image(src, 45.0, -1.5, 0.0f, 0.0f), std::invalid_argument);
+}
+
+TEST(RotTrImageTest, FillsExposedBorderWithCustomColor) {
+    cv::Mat src(10, 10, CV_8UC3, cv::Scalar(255, 255, 255));
+    cv::Scalar custom_border(10, 20, 30);
+
+    // Shift right by 4 pixels -> left 4 columns must be filled with custom_border
+    cv::Mat dst = rot_tr_image(src, 0.0, 1.0, 4.0f, 0.0f, cv::INTER_NEAREST, custom_border);
+
+    EXPECT_EQ(dst.at<cv::Vec3b>(5, 0), cv::Vec3b(10, 20, 30));
+    EXPECT_EQ(dst.at<cv::Vec3b>(5, 3), cv::Vec3b(10, 20, 30));
+    EXPECT_EQ(dst.at<cv::Vec3b>(5, 5), cv::Vec3b(255, 255, 255));
+}
+
+TEST(RotateBoundTest, SwapsDimensionsOn90DegreesRotation) {
+    // 20x10 (width=20, height=10) rotated 90 degrees -> becomes 10x20 (width=10, height=20)
+    cv::Mat src(10, 20, CV_8UC1, cv::Scalar(200));
+
+    cv::Mat dst = rotate_bound(src, 90.0, 1.0, cv::INTER_NEAREST);
+
+    EXPECT_EQ(dst.cols, 10);
+    EXPECT_EQ(dst.rows, 20);
+
+}
+
+TEST(DrawFunctionsTest, DrawLineModifiesPixelsWithoutMutatingSource) {
+    cv::Mat src = cv::Mat::zeros(10, 10, CV_8UC3);
+    cv::Scalar green(0, 255, 0);
+
+    cv::Mat out = draw_line(src, cv::Point(1, 5), cv::Point(8, 5), green, 1, cv::LINE_8);
+
+    // Source remains untouched
+    EXPECT_EQ(src.at<cv::Vec3b>(5, 4), cv::Vec3b(0, 0, 0));
+    // Line pixels match green
+    EXPECT_EQ(out.at<cv::Vec3b>(5, 1), cv::Vec3b(0, 255, 0));
+    EXPECT_EQ(out.at<cv::Vec3b>(5, 4), cv::Vec3b(0, 255, 0));
+    EXPECT_EQ(out.at<cv::Vec3b>(5, 8), cv::Vec3b(0, 255, 0));
+}
+
+TEST(DrasFunctionsTest, DrawCircleDrawsOutlinedAndFilled) {
+    cv::Mat src = cv::Mat::zeros(20, 20, CV_8UC3);
+    cv::Scalar red(0, 0, 255);
+
+    // Outline circle at (10, 10) with radius 5 -> center (10, 10) stays black, edge (10, 15) is red
+    cv::Mat outline = draw_circle(src, cv::Point(10, 10), 5, red, 1, cv::LINE_8);
+    EXPECT_EQ(outline.at<cv::Vec3b>(10, 10), cv::Vec3b(0, 0, 0));
+    EXPECT_EQ(outline.at<cv::Vec3b>(10, 15), cv::Vec3b(0, 0, 255));
+
+    // Filled circle (thickness = -1) -> center (10, 10) is also red
+    cv::Mat filled = draw_circle(src, cv::Point(10, 10), 5, red, cv::FILLED, cv::LINE_8);
+    EXPECT_EQ(filled.at<cv::Vec3b>(10, 10), cv::Vec3b(0, 0, 255));
+}
+
+TEST(DrawFunctionsTest, DrawRectDrawsBoundingBox) {
+    cv::Mat src = cv::Mat::zeros(20, 20, CV_8UC3);
+    cv::Scalar blue(255, 0, 0);
+
+    cv::Mat out = draw_rect(src,cv::Point(2, 3), cv::Point(12, 15), blue, 1, cv::LINE_8);
+
+    // Corner and border pixels match blue; interior remains black
+    EXPECT_EQ(out.at<cv::Vec3b>(3, 2), cv::Vec3b(255, 0, 0));
+    EXPECT_EQ(out.at<cv::Vec3b>(15, 12), cv::Vec3b(255, 0, 0));
+    EXPECT_EQ(out.at<cv::Vec3b>(8, 7), cv::Vec3b(0, 0, 0));
+}
+
+TEST(DrawFunctionsTest, DrawEllipseDrawsFullAndPartialArcs) {
+    cv::Mat src = cv::Mat::zeros(40, 40, CV_8UC3);
+    cv::Scalar yellow(0, 255, 255);
+
+    // Center (20, 20), semi-major endpoint (30, 20) -> len 10, semi-minor endpoint (20, 25) -> len 5
+    cv::Mat out = draw_ellipse(
+        src,
+        cv::Point(20, 20),
+        cv::Point(30, 20),
+        cv::Point(20, 25),
+        0,
+        0,
+        360,
+        yellow,
+        cv::FILLED,
+        cv::LINE_8
+    );
+
+    EXPECT_EQ(out.at<cv::Vec3b>(20, 20), cv::Vec3b(0, 255, 255));
+    EXPECT_EQ(out.at<cv::Vec3b>(20, 29), cv::Vec3b(0, 255, 255));
+    EXPECT_EQ(out.at<cv::Vec3b>(0, 0), cv::Vec3b(0, 0, 0));
+}
+
+TEST(DrawFucntionsTest, ThrowsOnInvalidInputs) {
+    cv::Mat src(10, 10, CV_8UC3);
+    cv::Scalar white(255, 255, 255);
+
+    EXPECT_THROW(draw_line(cv::Mat(), {0, 0}, {5, 5}, white), std::invalid_argument);
+    EXPECT_THROW(draw_line(src, {0, 0}, {5, 5}, white, 0), std::invalid_argument);
+    EXPECT_THROW(draw_circle(cv::Mat(), {5, 5}, 3, white), std::invalid_argument);
+    EXPECT_THROW(draw_circle(src, {5, 5}, -1, white), std::invalid_argument);
+    EXPECT_THROW(draw_rect(cv::Mat(), {0, 0}, {5, 5}, white), std::invalid_argument);
+    EXPECT_THROW(draw_ellipse(cv::Mat(), {5, 5}, {8, 5}, {5, 7}, 0, 0, 360, white), std::invalid_argument);
+}
+
+TEST(DrawFunctionsTest, DrawTextRendersTextAndOptionalBackground) {
+    cv::Mat src = cv::Mat::zeros(60, 150, CV_8UC3);
+    cv::Scalar white(255, 255, 255);
+    cv::Scalar blue_bg(255, 0, 0);
+
+    // 1. Plain text without background
+    cv::Mat plain = draw_text(src, "TEST", cv::Point(10, 40), white, 1.0, 2);
+    EXPECT_GT(cv::countNonZero(plain.reshape(1)), 0);
+    EXPECT_EQ(src.at<cv::Vec3b>(40, 10), cv::Vec3b(0, 0, 0)); // Source untouched
+
+    // 2. Text with solid blue background badge
+    cv::Mat badged = draw_text(
+        src,
+        "OBJ",
+        cv::Point(20, 40),
+        white,
+        0.8,
+        1,
+        cv::FONT_HERSHEY_SIMPLEX,
+        blue_bg);
+    
+    // Top-left padding corner inside the badge should be blue
+    EXPECT_EQ(badged.at<cv::Vec3b>(40 - 15, 18), cv::Vec3b(255, 0, 0));
+}
+
+TEST(DrawFunctionsTest, DrawPolylinesDrawsOutlineAndFilledPolygon) {
+    cv::Mat src = cv::Mat::zeros(30, 30, CV_8UC3);
+    cv::Scalar cyan(255, 255, 0);
+
+    // Square polygon from (5,5) to (20,20)
+    std::vector<std::vector<cv::Point>> polys = {
+        {cv::Point(5, 5), cv::Point(20, 5), cv::Point(5, 20)}
+    };
+
+    // Outline polygon -> border is cyan, center (12, 12) stays black
+    cv::Mat outline = draw_polylines(src, polys, true, cyan, 1, cv::LINE_8);
+    EXPECT_EQ(outline.at<cv::Vec3b>(5, 10), cv::Vec3b(255, 255, 0));
+    EXPECT_EQ(outline.at<cv::Vec3b>(12, 12), cv::Vec3b(0, 0, 0));
+
+    // Filled polygon (thickness = cv::FILLED) -> center (12, 12) is cyan
+    cv::Mat filled = draw_polylines(src, polys, true, cyan, cv::FILLED, cv::LINE_8);
+    EXPECT_EQ(filled.at<cv::Vec3b>(12, 12), cv::Vec3b(255, 255, 0));
+}
+
+TEST(DrawFunctionsTest, DrawTextAndPolylinesValidateInputs) {
+    cv::Mat src(20, 20, CV_8UC3);
+    cv::Scalar white(255, 255, 255);
+    std::vector<std::vector<cv::Point>> polys = {{{1, 1}, {10, 10}}};
+
+    EXPECT_THROW(draw_text(cv::Mat(), "hi", {5, 15}, white), std::invalid_argument);
+    EXPECT_THROW(draw_text(src, "hi", {5, 15}, white, 0.0), std::invalid_argument);
+    EXPECT_THROW(draw_text(src, "hi", {5, 15}, white, 1.0, 0), std::invalid_argument);
+
+    EXPECT_THROW(draw_polylines(cv::Mat(), polys, false, white), std::invalid_argument);
+    EXPECT_THROW(draw_polylines(src, polys, false, white, 0), std::invalid_argument);
+}

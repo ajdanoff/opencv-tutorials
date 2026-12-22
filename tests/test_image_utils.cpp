@@ -698,3 +698,253 @@ TEST(DrawFunctionsTest, DrawTextAndPolylinesValidateInputs) {
     EXPECT_THROW(draw_polylines(cv::Mat(), polys, false, white), std::invalid_argument);
     EXPECT_THROW(draw_polylines(src, polys, false, white, 0), std::invalid_argument);
 }
+
+TEST(ColorConversionTest, BgrToRgbAndBackSwapsBlueAndRedChannels) {
+    // Pure BGR blue: B=10, G=20, R=30
+    cv::Mat bgr(2, 2, CV_8UC3, cv::Scalar(10, 20, 30));
+
+    cv::Mat rgb = bgr_to_rgb(bgr);
+    EXPECT_EQ(rgb.at<cv::Vec3b>(0, 0), cv::Vec3b(30, 20, 10));
+
+    cv::Mat roundtrip = rgb_to_bgr(rgb);
+    EXPECT_EQ(roundtrip.at<cv::Vec3b>(0, 0), cv::Vec3b(10, 20, 30));
+}
+
+TEST(ColorConversionTest, BgrToGrayAndBackPreservesDimensions) {
+    // Pure white BGR -> 255 Gray -> [255, 255, 255] BGR
+    cv::Mat white_bgr(4, 4, CV_8UC3, cv::Scalar(255, 255, 255));
+    cv::Mat gray = bgr_to_gray(white_bgr);
+
+    ASSERT_EQ(gray.channels(), 1);
+    EXPECT_EQ(gray.at<uchar>(0, 0), 255);
+
+    cv::Mat back_to_bgr = gray_to_bgr(gray);
+    ASSERT_EQ(back_to_bgr.channels(), 3);
+    EXPECT_EQ(back_to_bgr.at<cv::Vec3b>(0, 0), cv::Vec3b(255, 255, 255));
+}
+
+TEST(ColorConversionTest, BgrToHsvAndBackConvertsPureColorsAccurately) {
+    // Pure Blue in BGR (255, 0, 0) -> H=120, S=255, in OpenCV HSV
+    cv::Mat blue_bgr(2, 2, CV_8UC3, cv::Scalar(255, 0, 0));
+    cv::Mat hsv = bgr_to_hsv(blue_bgr);
+
+    EXPECT_EQ(hsv.at<cv::Vec3b>(0, 0), cv::Vec3b(120, 255, 255));
+
+    cv::Mat back_to_bgr = hsv_to_bgr(hsv);
+    EXPECT_EQ(back_to_bgr.at<cv::Vec3b>(0, 0), cv::Vec3b(255, 0, 0));
+}
+
+TEST(ColorConversionTest, BgrToLabProducesThreeChannelsOutput) {
+    cv::Mat bgr(4, 4, CV_8UC3, cv::Scalar(100, 150, 200));
+    cv::Mat lab = bgr_to_lab(bgr);
+
+    ASSERT_EQ(lab.size(), bgr.size());
+    ASSERT_EQ(lab.channels(), 3);
+}
+
+TEST(ColorConversionTest, ThrowsOnMismatchedChannelCounts) {
+    cv::Mat gray(4, 4, CV_8UC1, cv::Scalar(128));
+    cv::Mat bgr(4, 4, CV_8UC3, cv::Scalar(10, 20, 30));
+
+    EXPECT_THROW(bgr_to_rgb(cv::Mat()), std::invalid_argument);
+    EXPECT_THROW(bgr_to_rgb(gray), std::invalid_argument);
+    EXPECT_THROW(bgr_to_gray(gray), std::invalid_argument);
+    EXPECT_THROW(bgr_to_hsv(gray), std::invalid_argument);
+    EXPECT_THROW(gray_to_bgr(bgr), std::invalid_argument);
+}
+
+TEST(ChannelOperationsTest, SplitMergeAndExtractRoundTrip) {
+    cv::Mat src(3, 3, CV_8UC3, cv::Scalar(11, 22, 33));
+
+    std::vector<cv::Mat> planes = split_channels(src);
+    ASSERT_EQ(planes.size(), 3);
+    EXPECT_EQ(planes[0].at<uchar>(0, 0), 11);
+    EXPECT_EQ(planes[1].at<uchar>(0, 0), 22);
+    EXPECT_EQ(planes[2].at<uchar>(0, 0), 33);
+
+    // extract single channel directly
+    cv::Mat green_plane = extract_channel(src, 1);
+    EXPECT_EQ(green_plane.at<uchar>(1, 1), 22);
+
+    // merge back and verify exact quality
+    cv::Mat merged = merge_channels(planes);
+    ASSERT_EQ(merged.size(), src.size());
+    ASSERT_EQ(merged.type(), src.type());
+    EXPECT_EQ(merged.at<cv::Vec3b>(2, 2), cv::Vec3b(11, 22, 33));
+}
+
+TEST(ChannelOperationsTest, ValidatesChannelMergeAndExtractInputs) {
+    cv::Mat c1(4, 4, CV_8UC1, cv::Scalar(10));
+    cv::Mat c2_wrong_size(5, 5, CV_8UC1, cv::Scalar(20));
+    cv::Mat bgr(4, 4, CV_8UC3);
+
+    EXPECT_THROW(merge_channels({}), std::invalid_argument);
+    EXPECT_THROW(merge_channels({c1, c2_wrong_size}), std::invalid_argument);
+    EXPECT_THROW(merge_channels({bgr}), std::invalid_argument);
+
+    EXPECT_THROW(extract_channel(bgr, -1), std::out_of_range);
+    EXPECT_THROW(extract_channel(bgr, 3), std::out_of_range);
+}
+
+TEST(ColorMaskingTest, IsolatesTargetColorInHsvSpace) {
+    // 1x2 image: left pixel pure Blue (255,0,0 -> H=120), right pixel pure Green (0,255,0 -> H=60)
+    cv::Mat src(1, 2, CV_8UC3);
+    src.at<cv::Vec3b>(0, 0) = cv::Vec3b(255, 0, 0); // Blue
+    src.at<cv::Vec3b>(0, 1) = cv::Vec3b(0, 255, 0); // Green
+
+    // Isolate Blue (Hue around 120)
+    cv::Mat mask = create_color_mask(src, cv::Scalar(110, 100, 100), cv::Scalar(130, 255, 255));
+
+    ASSERT_EQ(mask.type(), CV_8UC1);
+    EXPECT_EQ(mask.at<uchar>(0, 0), 255); // Blue matched
+    EXPECT_EQ(mask.at<uchar>(0, 1), 0); // Green excluded
+}
+
+TEST(ColorMaskingTest, HandlesWrappedRedHueRange) {
+    // 1x3 image: near-180 red, near-0 red, and blue
+    cv::Mat hsv(1, 3, CV_8UC3);
+    hsv.at<cv::Vec3b>(0, 0) = cv::Vec3b(175, 255, 255); // High-end red
+    hsv.at<cv::Vec3b>(0, 1) = cv::Vec3b(5, 255, 255); // Low-end red
+    hsv.at<cv::Vec3b>(0, 2) = cv::Vec3b(120, 255, 255); // Blue
+
+    cv::Mat bgr = hsv_to_bgr(hsv);
+
+    // Wrapped red range: lower H=170 > upper H=10
+    cv::Mat mask = create_color_mask(bgr, cv::Scalar(170, 100, 100), cv::Scalar(10, 255, 255));
+
+    EXPECT_EQ(mask.at<uchar>(0, 0), 255);
+    EXPECT_EQ(mask.at<uchar>(0, 1), 255);
+    EXPECT_EQ(mask.at<uchar>(0, 2), 0);
+}
+
+TEST(ColorMaskingTest, ApplyMaskPreservesForegroundAndZeroesBackground) {
+    cv::Mat src(2, 2, CV_8UC3, cv::Scalar(50, 100, 150));
+    cv::Mat mask = (cv::Mat_<uchar>(2, 2) << 255, 0, 0, 255);
+
+    cv::Mat masked = apply_mask(src, mask);
+
+    EXPECT_EQ(masked.at<cv::Vec3b>(0, 0), cv::Vec3b(50, 100, 150));
+    EXPECT_EQ(masked.at<cv::Vec3b>(0, 1), cv::Vec3b(0, 0, 0));
+    EXPECT_EQ(masked.at<cv::Vec3b>(1, 0), cv::Vec3b(0, 0, 0));
+    EXPECT_EQ(masked.at<cv::Vec3b>(1, 1), cv::Vec3b(50, 100, 150));
+}
+
+TEST(ColorMaskingTest, ValidatesMaskDimensionsAndTypes) {
+    cv::Mat src(10, 10, CV_8UC3);
+    cv::Mat wrong_size_mask(5, 5, CV_8UC1, cv::Scalar(255));
+    cv::Mat wrong_type_mask(10, 10, CV_8UC3, cv::Scalar(255, 255, 255));
+
+    EXPECT_THROW(create_color_mask(cv::Mat(), {0, 0, 0}, {10, 10, 10}), std::invalid_argument);
+    EXPECT_THROW(apply_mask(src, wrong_size_mask), std::invalid_argument);
+    EXPECT_THROW(apply_mask(src, wrong_type_mask), std::invalid_argument);
+}
+
+TEST(PhotometricTest, AdjustBrightnessContrastScalesAndClamps) {
+    cv::Mat src(2, 2, CV_8UC1, cv::Scalar(100));
+
+    // 100 * 1.5 + 30 = 180
+    cv::Mat brightened = adjust_brightness_contrast(src, 1.5, 30.0);
+    EXPECT_EQ(brightened.at<uchar>(0, 0), 180);
+
+    // 100 * 2.0 + 100 = 300 -> clamped to 255
+    cv::Mat clamped = adjust_brightness_contrast(src, 2.0, 100);
+    EXPECT_EQ(clamped.at<uchar>(0, 0), 255);
+}
+
+TEST(PhotometricTest, AdjustHsvShiftsHueAndScalesSaturation) {
+    // Pure Blue in BGR (255, 0, 0) -> HSV (120, 255, 255)
+    cv::Mat blue_bgr(2, 2, CV_8UC3, cv::Scalar(255, 0, 0));
+
+    // Shift Hue by -60 -> H=60 (Pure Green in BGR: 0, 255, 0)
+    cv::Mat shifted_to_green = adjust_hsv(blue_bgr, -60, 1.0, 1.0);
+    EXPECT_EQ(shifted_to_green.at<cv::Vec3b>(0, 0), cv::Vec3b(0, 255, 0));
+
+    // Zero saturation -> produces neutral white (255, 255, 255)
+    cv::Mat desaturated = adjust_hsv(blue_bgr, 0, 0.0, 1.0);
+    EXPECT_EQ(desaturated.at<cv::Vec3b>(0, 0), cv::Vec3b(255, 255, 255));
+}
+
+TEST(PhotometricTest, EqualizedLightnessClaheIncreasesDynamicRange) {
+    // Low-contrast gradient image (BGR values ranging only from 100 to 115)
+    cv::Mat low_contrast(16, 16, CV_8UC3);
+    for (int r = 0; r < 16; ++r) {
+        for (int c = 0; c < 16; ++c) {
+            uchar val = static_cast<uchar>(100 + c);
+            low_contrast.at<cv::Vec3b>(r, c) = cv::Vec3b(val, val, val);
+        }
+    }
+
+    cv::Mat enhanced = equalize_lightness_clahe(low_contrast, 4.0, cv::Size(4, 4));
+
+    ASSERT_EQ(enhanced.size(), low_contrast.size());
+    ASSERT_EQ(enhanced.type(), low_contrast.type());
+
+    double min_val = 0.0, max_val = 0.0;
+    cv::minMaxLoc(bgr_to_gray(enhanced), &min_val, &max_val);
+    // Contrast spread should be noticeably wider than original 15-unit span
+    EXPECT_GT(max_val - min_val, 30.0);
+}
+
+TEST(PhotometricTest, ThrowsOnInvalidInputs) {
+    cv::Mat gray(8, 8, CV_8UC1, cv::Scalar(128));
+    cv::Mat bgr(8, 8, CV_8UC3, cv::Scalar(100, 100, 100));
+
+    EXPECT_THROW(adjust_brightness_contrast(cv::Mat()), std::invalid_argument);
+
+    EXPECT_THROW(adjust_hsv(cv::Mat(), 10), std::invalid_argument);
+    EXPECT_THROW(adjust_hsv(gray, 10), std::invalid_argument);
+    EXPECT_THROW(adjust_hsv(bgr, 0, -0.5, 1.0), std::invalid_argument);
+
+    EXPECT_THROW(equalize_lightness_clahe(cv::Mat()), std::invalid_argument);
+    EXPECT_THROW(equalize_lightness_clahe(gray), std::invalid_argument);
+    EXPECT_THROW(equalize_lightness_clahe(bgr, 0.0), std::invalid_argument);
+    EXPECT_THROW(equalize_lightness_clahe(bgr, 2.0, cv::Size(0, 8)), std::invalid_argument);
+}
+
+TEST(KMeansSegmentationTest, SeparatesDistinctColorRegionsAccurately) {
+    // 4x4 BGR image with 2 clean color blocks:
+    // Top 2 rows: Pure Blue (255, 0, 0), Bottom 2 rows: Pure Red (0, 0, 255)
+    cv::Mat src(4, 4, CV_8UC3);
+    src.rowRange(0, 2).setTo(cv::Scalar(255, 0, 0));
+    src.rowRange(2, 4).setTo(cv::Scalar(0, 0, 255));
+
+    KMeansColorResult res = segment_colors_kmeans(src, 2);
+
+    ASSERT_EQ(res.quantized_image.size(), src.size());
+    ASSERT_EQ(res.quantized_image.type(), src.type());
+    ASSERT_EQ(res.labels.size(), src.size());
+    ASSERT_EQ(res.centers.size(), 2);
+
+    // Pixels in top block share one label; pixels in bottom block share the other
+    int top_label = res.labels.at<int>(0, 0);
+    int bottom_label = res.labels.at<int>(3, 3);
+    EXPECT_NE(top_label, bottom_label);
+    EXPECT_EQ(res.labels.at<int>(1, 2), top_label);
+    EXPECT_EQ(res.labels.at<int>(2, 1), bottom_label);
+
+    // Quantized image reproduces the exact original colors
+    EXPECT_EQ(res.quantized_image.at<cv::Vec3b>(0, 0), cv::Vec3b(255, 0, 0));
+    EXPECT_EQ(res.quantized_image.at<cv::Vec3b>(3, 3), cv::Vec3b(0, 0, 255));
+}
+
+TEST(KMeansSegmentationTest, SupportSingleChannelGrayscaleImages) {
+    cv::Mat gray(4, 4, CV_8UC1);
+    gray.colRange(0, 2).setTo(cv::Scalar(20));
+    gray.colRange(2, 4).setTo(cv::Scalar(220));
+
+    KMeansColorResult res = segment_colors_kmeans(gray, 2);
+
+    ASSERT_EQ(res.quantized_image.channels(), 1);
+    ASSERT_EQ(res.quantized_image.at<uchar>(0, 0), 20);
+    ASSERT_EQ(res.quantized_image.at<uchar>(0, 3), 220);
+}
+
+TEST(KMeansSegmentationTest, ThrowsOnInvalidParameters) {
+    cv::Mat small_img(2, 2, CV_8UC3, cv::Scalar(100, 100, 100)); // 4 pixels total
+
+    EXPECT_THROW(segment_colors_kmeans(cv::Mat(), 2), std::invalid_argument);
+    EXPECT_THROW(segment_colors_kmeans(small_img, 0), std::invalid_argument);
+    EXPECT_THROW(segment_colors_kmeans(small_img, 5), std::invalid_argument);
+    EXPECT_THROW(segment_colors_kmeans(small_img, 2, 0), std::invalid_argument);
+
+}

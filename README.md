@@ -42,6 +42,13 @@ A modular C++17 OpenCV learning project structured with CMake and tested with Go
 - **`draw_text`**: Renders text labels with an optional solid background badge for readability.
 - **`draw_polylines`**: Draws open polylines, closed contours, or filled polygons.
 
+### Color Spaces, Channel Operations & Segmentation
+- **`convert_color`**, **`bgr_to_rgb`**, **`rgb_to_bgr`**, **`bgr_to_gray`**, **`gray_to_bgr`**, **`bgr_to_hsv`**, **`hsv_to_bgr`**, **`bgr_to_lab`**: Color space conversions with channel-count validation.
+- **`split_channels`**, **`merge_channels`**, **`extract_channel`**: Splits, merges, and extracts individual image planes safely.
+- **`create_color_mask`**, **`apply_mask`**: Creates binary HSV/color range masks (including red hue wrap-around support) and isolates foreground regions.
+- **`adjust_brightness_contrast`**, **`adjust_hsv`**, **`equalize_lightness_clahe`**: Linear contrast/brightness scaling, HSV hue/saturation/value shifts, and LAB lightness CLAHE enhancement.
+- **`segment_colors_kmeans`**: Performs K-Means color quantization and clustering (`KMeansColorResult`), returning the quantized image, 2D cluster labels, and dominant color centroids.
+
 ## Prerequisites (Ubuntu / Debian)
 
 ```bash

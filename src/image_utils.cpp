@@ -798,6 +798,9 @@ KMeansColorResult segment_colors_kmeans(
     {
         throw std::invalid_argument("Number of clusters k cannot exceed total pixel count.");
     }
+    if (max_iters <= 0 || epsilon <= 0.0 || attempts <= 0) {
+        throw std::invalid_argument("max_iters, epsilon, and attempts must be positive.");
+    }
 
     // Ensure continuous memory before reshaping to (total_pixels x channels)
     cv::Mat continous_img = image.isContinuous() ? image : image.clone();

@@ -946,5 +946,4 @@ TEST(KMeansSegmentationTest, ThrowsOnInvalidParameters) {
     EXPECT_THROW(segment_colors_kmeans(small_img, 0), std::invalid_argument);
     EXPECT_THROW(segment_colors_kmeans(small_img, 5), std::invalid_argument);
     EXPECT_THROW(segment_colors_kmeans(small_img, 2, 0), std::invalid_argument);
-
 }

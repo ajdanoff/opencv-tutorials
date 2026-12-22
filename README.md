@@ -1,8 +1,6 @@
 # OpenCV C++ Tutorials & Image Utilities
 
-[![C++ CMake CI](https://github.com)](https://github.com)
-
-A modular C++17 OpenCV learning project structured with CMake and tested with GoogleTest.
+* **[OpenCV C++17 Image Utilities](https://github.com/ajdanoff/opencv-tutorials)** — Modular `C++17` / `OpenCV` computer vision preprocessing library (`letterbox` with affine metadata, safe ROI/tile patching, `CLAHE`, K-Means segmentation) built with `CMake`, `GoogleTest`, and `GitHub Actions CI`.
 
 ## Project Structure
 

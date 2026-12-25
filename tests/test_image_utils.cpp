@@ -947,3 +947,153 @@ TEST(KMeansSegmentationTest, ThrowsOnInvalidParameters) {
     EXPECT_THROW(segment_colors_kmeans(small_img, 5), std::invalid_argument);
     EXPECT_THROW(segment_colors_kmeans(small_img, 2, 0), std::invalid_argument);
 }
+
+TEST(FilteringTest, ConvolutionWithIdentityAndAveragingKernels) {
+    // 1. Create a 3x3 test matrix with values 10..90
+    cv::Mat src(3, 3, CV_8UC1);
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            src.at<uchar>(r, c) = static_cast<uchar>((r * 3 + c + 1) * 10);
+        }
+    }
+
+    // 2. Identity kernel (1 at center, 0 elsewhere) -> output must match src identically
+    cv::Mat identity_kernel = cv::Mat::zeros(3, 3, CV_32F);
+    identity_kernel.at<float>(1, 1) = 1.0f;
+
+    cv::Mat id_out = apply_convolution(src, identity_kernel);
+    ASSERT_EQ(id_out.size(), src.size());
+    ASSERT_EQ(id_out.type(), src.type());
+    cv::Mat diff;
+    cv::absdiff(src, id_out, diff);
+    EXPECT_EQ(cv::countNonZero(diff), 0);
+
+    // 3. Uniform 3x3 averaging kernel -> center pixel (1, 1) becomes mean of 10..90 = 50
+    cv::Mat avg_kernel = cv::Mat::ones(3, 3, CV_32F) / 9.0f;
+    cv::Mat avg_out = apply_convolution(src, avg_kernel);
+
+    EXPECT_EQ(avg_out.at<uchar>(1, 1), 50);
+}
+
+TEST(FilteringTest, BoxAndGaussianBlurSmoothImpulseSpike) {
+    // 5x5 black image with a single 255 impulse at center (2, 2)
+    cv::Mat src = cv::Mat::zeros(5, 5, CV_8UC1);
+    src.at<uchar>(2, 2) = 255;
+
+    // Box blur 3x3 averages the 9 center pixels -> 255 / 9 = 28
+    cv::Mat box_out = apply_box_blur(src, cv::Size(3, 3));
+    EXPECT_EQ(box_out.at<uchar>(2, 2), 28);
+    EXPECT_EQ(box_out.at<uchar>(1, 1), 28);
+
+    // Gaussian blur 3x3 concentrates more weigth at the center than neighbors
+    cv::Mat gauss_out = apply_gaussian_blur(src, cv::Size(3, 3), 1.0);
+    EXPECT_GT(gauss_out.at<uchar>(2, 2), gauss_out.at<uchar>(1, 1));
+    EXPECT_GT(gauss_out.at<uchar>(1, 1), 0);
+}
+
+TEST(FilteringTest, MedianBlurRemovesSaltAndPepperOulier) {
+    // 5x5 uniform gray image (100) with a single white "salt" outlier (255) at (2, 2)
+    cv::Mat src(5, 5, CV_8UC1, cv::Scalar(100));
+    src.at<uchar>(2, 2) = 255;
+
+    cv::Mat median_out = apply_median_blur(src, 3);
+
+    // Median of eight 100s and one 255 is strictly 100 (outlier completely removed)
+    EXPECT_EQ(median_out.at<uchar>(2, 2), 100);
+}
+
+TEST(FilteringTest, BilateralFilterSmoothsFlatRegionsWhilePreservingSharpEdge) {
+    // 6x6 step edge: left half (cols 0..2) = 20, right half (cols 3..5) = 220
+    cv::Mat src(6, 6, CV_8UC1);
+    src.colRange(0, 3).setTo(cv::Scalar(20));
+    src.colRange(3, 6).setTo(cv::Scalar(220));
+
+    // Small sigma color (25) prevents averaging across the 200-unit step edge
+    cv::Mat bilateral_out = apply_bilateral_filter(src, 5, 25.0, 25.0);
+
+    // Sharp jump across columns 2 and 3 remains intact
+    EXPECT_EQ(bilateral_out.at<uchar>(3, 2), 20);
+    EXPECT_EQ(bilateral_out.at<uchar>(3, 3), 220);
+}
+
+TEST(FilteringTest, ThrowsOnInvalidKernelAndImagesParameters) {
+    cv::Mat src(8, 8, CV_8UC3, cv::Scalar(100, 100, 100));
+    cv::Mat valid_kernel = cv::Mat::ones(3, 3, CV_32F) / 9.0f;
+
+    EXPECT_THROW(apply_convolution(cv::Mat(), valid_kernel), std::invalid_argument);
+    EXPECT_THROW(apply_convolution(src, cv::Mat()), std::invalid_argument);
+    EXPECT_THROW(apply_convolution(src, src), std::invalid_argument); // 3 - channel kernel
+
+    EXPECT_THROW(apply_box_blur(cv::Mat(), cv::Size(3, 3)), std::invalid_argument);
+    EXPECT_THROW(apply_box_blur(src, cv::Size(0, 3)), std::invalid_argument);
+
+    EXPECT_THROW(apply_gaussian_blur(src, cv::Size(4, 3)), std::invalid_argument);
+    EXPECT_THROW(apply_gaussian_blur(src, cv::Size(3, 3), -1.0), std::invalid_argument);
+
+    EXPECT_THROW(apply_median_blur(src, 1), std::invalid_argument); // ksize <= 1
+    EXPECT_THROW(apply_median_blur(src, 4), std::invalid_argument); // even ksize
+
+    cv::Mat four_channel(8, 8, CV_8UC4);
+    EXPECT_THROW(apply_bilateral_filter(cv::Mat()), std::invalid_argument);
+    EXPECT_THROW(apply_bilateral_filter(four_channel), std::invalid_argument);
+}
+
+TEST(ThresholdingTest, GlobalBinaryAndInverseThresholding) {
+    // 1x4 ramp: [50, 100, 150, 200]
+    cv::Mat src(1, 4, CV_8UC1);
+    src.at<uchar>(0, 0) = 50;
+    src.at<uchar>(0, 1) = 100;
+    src.at<uchar>(0, 2) = 150;
+    src.at<uchar>(0, 3) = 200;
+
+    cv::Mat bin = apply_threshold(src, 120.0, 255.0, cv::THRESH_BINARY);
+    EXPECT_EQ(bin.at<uchar>(0, 0), 0);
+    EXPECT_EQ(bin.at<uchar>(0, 1), 0);
+    EXPECT_EQ(bin.at<uchar>(0, 2), 255);
+    EXPECT_EQ(bin.at<uchar>(0, 3), 255);
+
+    cv::Mat inv = apply_threshold(src, 120.0, 255.0, cv::THRESH_BINARY_INV);
+    EXPECT_EQ(inv.at<uchar>(0, 0), 255);
+    EXPECT_EQ(inv.at<uchar>(0, 3), 0);
+}
+
+TEST(ThresholdingTest, OtsuAutomaticallySeparatesBimodalDistribution) {
+    // 4x4 bimodal image: top half dark (30), bottom half bright (210)
+    cv::Mat src(4, 4, CV_8UC1);
+    src.rowRange(0, 2).setTo(cv::Scalar(30));
+    src.rowRange(2, 4).setTo(cv::Scalar(210));
+
+    // Otsu ignores thresh=0 and computes optimal split (~120) automatically
+    cv::Mat otsu = apply_threshold(src, 0.0, 255.0, cv::THRESH_BINARY | cv::THRESH_OTSU);
+
+    EXPECT_EQ(otsu.at<uchar>(0, 0), 0);
+    EXPECT_EQ(otsu.at<uchar>(3, 3), 255);
+}
+
+TEST(ThresholdingTest, AdaptiveThresholdIsolatesLocalPeakUnderUnevenLighting) {
+    // 7x7 dark background (40) with a brighter local feature (90) at center (3, 3)
+    // Global thresh=127 would miss (3, 3), but adaptive thresholding detects it locally
+    cv::Mat src(7, 7, CV_8UC1, cv::Scalar(40));
+    src.at<uchar>(3, 3) = 90;
+
+    cv::Mat adaptive = apply_adaptive_threshold(
+        src,
+        255.0,
+        cv::ADAPTIVE_THRESH_MEAN_C,
+        cv::THRESH_BINARY,
+        5,
+        -5.0);
+    
+    ASSERT_EQ(adaptive.type(), CV_8UC1);
+    EXPECT_EQ(adaptive.at<uchar>(3, 3), 255);
+    EXPECT_EQ(adaptive.at<uchar>(0, 0), 0);
+}
+
+TEST(ThresoldingTest, ThrowsOnInvalidInputs) {
+    cv::Mat src(8, 8, CV_8UC1, cv::Scalar(100));
+
+    EXPECT_THROW(apply_threshold(cv::Mat()), std::invalid_argument);
+    EXPECT_THROW(apply_adaptive_threshold(cv::Mat()), std::invalid_argument);
+    EXPECT_THROW(apply_adaptive_threshold(src, 255.0, cv::ADAPTIVE_THRESH_MEAN_C, cv::THRESH_TRUNC), std::invalid_argument);
+    EXPECT_THROW(apply_adaptive_threshold(src, 255.0, cv::ADAPTIVE_THRESH_MEAN_C, cv::THRESH_BINARY, 4), std::invalid_argument);
+}

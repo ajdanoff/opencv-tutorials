@@ -156,3 +156,47 @@ KMeansColorResult segment_colors_kmeans(
     int max_iters = 20,
     double epsilon = 1.0,
     int attempts = 3);
+
+// Convolutional filtering & smoothing
+cv::Mat apply_convolution(
+    const cv::Mat &image,
+    const cv::Mat &kernel,
+    int ddepth = -1,
+    cv::BorderTypes border_type = cv::BORDER_DEFAULT);
+
+cv::Mat apply_box_blur(
+    const cv::Mat &image,
+    cv::Size ksize = cv::Size(3, 3),
+    cv::BorderTypes border_type = cv::BORDER_DEFAULT);
+
+cv::Mat apply_gaussian_blur(
+    const cv::Mat &image,
+    cv::Size ksize = cv::Size(3, 3),
+    double sigma_x = 0.0,
+    double sigma_y = 0.0,
+    cv::BorderTypes border_type = cv::BORDER_DEFAULT);
+
+cv::Mat apply_median_blur(
+    const cv::Mat &image,
+    int ksize = 3);
+
+cv::Mat apply_bilateral_filter(
+    const cv::Mat &image,
+    int diameter = 5,
+    double sigma_color = 50.0,
+    double sigma_space = 50.0,
+    cv::BorderTypes border_type = cv::BORDER_DEFAULT);
+
+cv::Mat apply_threshold(
+    const cv::Mat &image,
+    double thresh = 177.0,
+    double max_val = 255.0,
+    int type = cv::THRESH_BINARY);
+
+cv::Mat apply_adaptive_threshold(
+    const cv::Mat &image,
+    double max_val = 255.0,
+    int adaptive_method = cv::ADAPTIVE_THRESH_GAUSSIAN_C,
+    int threshold_type = cv::THRESH_BINARY,
+    int block_size = 11,
+    double c = 2.0);

@@ -47,6 +47,12 @@
 - **`adjust_brightness_contrast`**, **`adjust_hsv`**, **`equalize_lightness_clahe`**: Linear contrast/brightness scaling, HSV hue/saturation/value shifts, and LAB lightness CLAHE enhancement.
 - **`segment_colors_kmeans`**: Performs K-Means color quantization and clustering (`KMeansColorResult`), returning the quantized image, 2D cluster labels, and dominant color centroids.
 
+### Filtering, Smoothing & Thresholding
+- **`apply_convolution`**: Convolves an image with a custom single-channel 2D kernel (`cv::filter2D`).
+- **`apply_box_blur`**, **`apply_gaussian_blur`**, **`apply_median_blur`**, **`apply_bilateral_filter`**: Linear box/Gaussian smoothing, salt-and-pepper median denoising, and edge-preserving bilateral filtering.
+- **`apply_threshold`**, **`apply_adaptive_threshold`**: Global binary/Otsu/Triangle thresholding and local Gaussian/Mean adaptive thresholding.
+
+
 ## Prerequisites (Ubuntu / Debian)
 
 ```bash

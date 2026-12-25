@@ -798,7 +798,8 @@ KMeansColorResult segment_colors_kmeans(
     {
         throw std::invalid_argument("Number of clusters k cannot exceed total pixel count.");
     }
-    if (max_iters <= 0 || epsilon <= 0.0 || attempts <= 0) {
+    if (max_iters <= 0 || epsilon <= 0.0 || attempts <= 0)
+    {
         throw std::invalid_argument("max_iters, epsilon, and attempts must be positive.");
     }
 
@@ -855,4 +856,177 @@ KMeansColorResult segment_colors_kmeans(
     cv::Mat labels_2d = best_labels.reshape(1, image.rows).clone();
 
     return KMeansColorResult{quantized_image, labels_2d, centers};
+}
+
+cv::Mat apply_convolution(
+    const cv::Mat &image,
+    const cv::Mat &kernel,
+    int ddepth,
+    cv::BorderTypes border_type)
+{
+    if (image.empty() || kernel.empty())
+    {
+        throw std::invalid_argument("Image and kernel must not be empty.");
+    }
+    if (kernel.channels() != 1)
+    {
+        throw std::invalid_argument("Convolution kernel must be single-channel matrix.");
+    }
+
+    cv::Mat dst;
+    cv::filter2D(image, dst, ddepth, kernel, cv::Point(-1, -1), 0.0, border_type);
+    return dst;
+}
+
+cv::Mat apply_box_blur(
+    const cv::Mat &image,
+    cv::Size ksize,
+    cv::BorderTypes border_type)
+{
+    if (image.empty())
+    {
+        throw std::invalid_argument("Cannot blur an empty image.");
+    }
+    if (ksize.width <= 0 || ksize.height <= 0)
+    {
+        throw std::invalid_argument("Kernel dimensions must be positive.");
+    }
+
+    cv::Mat dst;
+    cv::blur(image, dst, ksize, cv::Point(-1, -1), border_type);
+    return dst;
+}
+
+cv::Mat apply_gaussian_blur(
+    const cv::Mat &image,
+    cv::Size ksize,
+    double sigma_x,
+    double sigma_y,
+    cv::BorderTypes border_type)
+{
+    if (image.empty())
+    {
+        throw std::invalid_argument("Cannot apply a Gaussian blur an empty image.");
+    }
+    if (ksize.width <= 0 || ksize.height <= 0 ||
+        ksize.width % 2 == 0 || ksize.height % 2 == 0)
+    {
+        throw std::invalid_argument("Kernel dimensions must be positive odd integers.");
+    }
+    if (sigma_x < 0.0 || sigma_y < 0.0)
+    {
+        throw std::invalid_argument("Gaussian sigma values must be non-negative.");
+    }
+
+    cv::Mat dst;
+    cv::GaussianBlur(image, dst, ksize, sigma_x, sigma_y, border_type);
+    return dst;
+}
+
+cv::Mat apply_median_blur(
+    const cv::Mat &image,
+    int ksize)
+{
+    if (image.empty())
+    {
+        throw std::invalid_argument("Cannot apply median blur to an empty image.");
+    }
+    if (ksize <= 1 || ksize % 2 == 0)
+    {
+        throw std::invalid_argument("Median blur ksize must be an odd integer greater than 1.");
+    }
+    if (ksize > 5 && image.depth() != CV_8U)
+    {
+        throw std::invalid_argument("Median blur with ksize > 5 only supports CV_8U images.");
+    }
+
+    cv::Mat dst;
+    cv::medianBlur(image, dst, ksize);
+    return dst;
+}
+
+cv::Mat apply_bilateral_filter(
+    const cv::Mat &image,
+    int diameter,
+    double sigma_color,
+    double sigma_space,
+    cv::BorderTypes border_type)
+{
+    if (image.empty())
+    {
+        throw std::invalid_argument("Cannot apply bilateral filter to an empty image.");
+    }
+    if (image.channels() != 1 && image.channels() != 3)
+    {
+        throw std::invalid_argument("Bilateral filter only supports 1-channel or 3-channel images.");
+    }
+    if (image.depth() != CV_8U && image.depth() != CV_32F)
+    {
+        throw std::invalid_argument("Bilateral filter only supports CV_8U or CV_32F images.");
+    }
+
+    cv::Mat dst;
+    cv::bilateralFilter(image, dst, diameter, sigma_color, sigma_space, border_type);
+    return dst;
+}
+
+cv::Mat apply_threshold(
+    const cv::Mat &image,
+    double thresh,
+    double max_val,
+    int type)
+{
+    if (image.empty())
+    {
+        throw std::invalid_argument("Cannot threshold an empty image.");
+    }
+
+    // Otsu and trianle flags require 8-bit single-channel input
+    bool uses_auto_thresh = (type & cv::THRESH_OTSU) || (type & cv::THRESH_TRIANGLE);
+    cv::Mat working = image;
+    if (uses_auto_thresh && image.channels() == 3)
+    {
+        working = bgr_to_gray(image);
+    }
+    else if (uses_auto_thresh && working.type() != CV_8UC1)
+    {
+        throw std::invalid_argument("Otsu and triangle thresholding require a CV_8UC1 or 3-channel BGR image.");
+    }
+
+    cv::Mat dst;
+    cv::threshold(working, dst, thresh, max_val, type);
+    return dst;
+}
+
+cv::Mat apply_adaptive_threshold(
+    const cv::Mat &image,
+    double max_val,
+    int adaptive_method,
+    int threshold_type,
+    int block_size,
+    double c)
+{
+    if (image.empty())
+    {
+        throw std::invalid_argument("Cannot apply adaptive threshold to an empty image.");
+    }
+    if (threshold_type != cv::THRESH_BINARY && threshold_type != cv::THRESH_BINARY_INV)
+    {
+        throw std::invalid_argument("Adaptive threshold only supports THRESH_BINARY or THRESH_BINARY_INV.");
+    }
+    if (block_size <= 1 || block_size % 2 == 0)
+    {
+        throw std::invalid_argument("Adaptive threshold block_size must be an odd integer greater than 1.");
+    }
+
+    // Automatically convert 3-channel BGR to grayscale if needed
+    cv::Mat gray = (image.channels() == 3) ? bgr_to_gray(image) : image;
+    if (gray.type() != CV_8UC1)
+    {
+        throw std::invalid_argument("Adaptive threshold requires a CV_8UC1 or 3-channel BGR image.");
+    }
+
+    cv::Mat dst;
+    cv::adaptiveThreshold(gray, dst, max_val, adaptive_method, threshold_type, block_size, c);
+    return dst;
 }
